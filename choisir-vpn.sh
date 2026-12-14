@@ -6,9 +6,11 @@
 # Usage :
 #   bash choisir-vpn.sh            -> teste tout et applique le meilleur
 #   bash choisir-vpn.sh --simuler  -> teste tout, affiche le classement, remet la config d'origine
+#   bash choisir-vpn.sh --forcer   -> teste même si le serveur actuel est assez rapide
+#   ajouter --tous                 -> ignore l'API AirVPN et teste tous les .conf
 #
 # Les fichiers .conf viennent du Config Generator d'AirVPN (Linux, WireGuard, un serveur par fichier).
-# Le MTU du compose n'est pas modifié (on garde celui que tu as réglé).
+# Le MTU du compose n'est pas modifié (on garde celui qui est réglé).
 
 set -u
 
@@ -30,10 +32,23 @@ SEUIL_OK=${SEUIL_OK:-20}
 # nouveau serveur n'est testé et le meilleur trouvé jusque-là est retenu.
 # Se change au lancement : DUREE_MAX_MIN=0 bash choisir-vpn.sh --simuler
 DUREE_MAX_MIN=${DUREE_MAX_MIN:-20}
+# Présélection par l'API AirVPN (https://airvpn.org/api/status/) : au lieu de tester
+# tous les .conf, on ne teste que les CANDIDATS serveurs du/des PAYS qui ont le plus
+# de bande passante libre, parmi ceux d'au moins BW_MIN Mbit/s de capacité.
+# Si l'API ne répond pas, tous les .conf sont testés comme avant.
+PAYS=${PAYS-nl}              # codes pays AirVPN, séparés par des virgules (vide = tous)
+CANDIDATS=${CANDIDATS:-6}     # nombre de serveurs à tester (0 = tous les .conf, sans API)
+BW_MIN=${BW_MIN:-10000}       # capacité mini en Mbit/s (10000 = garde les serveurs 20 Gbit/s)
+VILLES=${VILLES-}            # villes gardées, séparées par des virgules, ex. Amsterdam (vide = toutes)
 
 SIMULER=0; FORCER=0
-[ "${1:-}" = "--simuler" ] && SIMULER=1
-[ "${1:-}" = "--forcer" ] && FORCER=1
+for a in "$@"; do
+  case "$a" in
+    --simuler) SIMULER=1 ;;
+    --forcer)  FORCER=1 ;;
+    --tous)    CANDIDATS=0 ;;   # ignore l'API, teste tous les .conf
+  esac
+done
 
 exec > >(tee -a "$LOG") 2>&1
 log() { echo "$(date '+%F %T') $*"; }
@@ -128,6 +143,49 @@ if [ $SIMULER -eq 0 ] && [ $FORCER -eq 0 ] && [ "$SEUIL_OK" != "0" ]; then
   log "Serveur actuel trop lent : envoi $actuel Mo/s (seuil $SEUIL_OK Mo/s), recherche d'un meilleur."
 fi
 
+# Serveurs AirVPN classés par bande passante libre : "libre_Mbit nom", le meilleur en premier
+classement_airvpn() {
+  T 20 curl -s -m 15 https://airvpn.org/api/status/ \
+    | tr -d '\r\n' \
+    | grep -o '{[^{}]*"public_name"[^{}]*}' \
+    | awk -v pays=",$PAYS," -v villes=",$VILLES," -v bwmin="$BW_MIN" '
+        function champ(k) {
+          if (!match($0, "\"" k "\" *: *\"?[^\",}]*")) return ""
+          v = substr($0, RSTART, RLENGTH); sub(/^"[^"]*" *: *"?/, "", v); gsub(/ +$/, "", v); return v
+        }
+        {
+          if (pays != ",," && index(pays, "," champ("country_code") ",") == 0) next
+          if (villes != ",," && index(tolower(villes), "," tolower(champ("location")) ",") == 0) next
+          if (champ("health") != "ok" || champ("bw_max") + 0 < bwmin) next
+          print champ("bw_max") - champ("bw"), champ("public_name")
+        }' \
+    | sort -nr
+}
+
+nom_court() { local n; n=$(basename "$1" .conf | cut -d_ -f3); echo "${n:-$(basename "$1" .conf)}"; }
+
+if [ "$CANDIDATS" -gt 0 ]; then
+  CLASSEMENT=$(classement_airvpn)
+  if [ -z "$CLASSEMENT" ]; then
+    log "API AirVPN injoignable ou aucun serveur ne correspond (PAYS=$PAYS, VILLES=$VILLES, BW_MIN=$BW_MIN) : test de tous les .conf."
+  else
+    CHOISIS=()
+    while read -r libre serveur; do
+      for f in "${CONFS[@]}"; do
+        if [ "$(nom_court "$f")" = "$serveur" ]; then
+          CHOISIS+=("$f"); log "Candidat : $serveur ($((libre / 1000)) Gbit/s libres)"; break
+        fi
+      done
+      [ ${#CHOISIS[@]} -ge "$CANDIDATS" ] && break
+    done <<< "$CLASSEMENT"
+    if [ ${#CHOISIS[@]} -gt 0 ]; then
+      CONFS=("${CHOISIS[@]}")
+    else
+      log "Aucun serveur conseillé par l'API n'a de .conf dans $ENDPOINTS : test de tous les .conf."
+    fi
+  fi
+fi
+
 RESULTATS=$(mktemp)
 log "=== Test de ${#CONFS[@]} serveur(s) ==="
 
@@ -137,9 +195,7 @@ for f in "${CONFS[@]}"; do
     log "Durée max de ${DUREE_MAX_MIN} min atteinte : arrêt des tests, on garde le meilleur trouvé."
     break
   fi
-  nom=$(basename "$f" .conf)
-  # AirVPN_NL-Amsterdam_Felix_UDP-1637-Entry3 -> Felix
-  court=$(echo "$nom" | cut -d_ -f3); [ -n "$court" ] && nom="$court"
+  nom=$(nom_court "$f")   # AirVPN_NL-Amsterdam_Felix_UDP-1637-Entry3 -> Felix
   ep=$(get Endpoint "$f")
   hote=${ep%:*}; port=${ep##*:}
   ip=$(resoudre "$hote")

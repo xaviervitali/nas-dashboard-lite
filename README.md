@@ -54,12 +54,27 @@ Un exemple `docker-compose` est fourni : [`compose.example.yaml`](compose.exampl
 Script pour une stack [gluetun](https://github.com/qdm12/gluetun) en WireGuard (fournisseur `custom`) : il teste chaque serveur décrit par un fichier `.conf` dans `endpoints/`, mesure le débit montant et descendant **à travers le tunnel**, puis bascule `compose.yaml` sur le plus rapide.
 
 ```bash
-bash choisir-vpn.sh            # garde le serveur actuel s'il est assez rapide, sinon teste et applique le meilleur
-bash choisir-vpn.sh --forcer   # teste tout et applique le meilleur
-bash choisir-vpn.sh --simuler  # teste tout, affiche le classement, remet la config d'origine
+bash choisir-vpn.sh                  # garde le serveur actuel s'il est assez rapide, sinon teste et applique le meilleur
+bash choisir-vpn.sh --forcer         # teste les candidats et applique le meilleur
+bash choisir-vpn.sh --simuler        # teste, affiche le classement, remet la config d'origine
+bash choisir-vpn.sh --forcer --tous  # ignore l'API AirVPN et teste tous les .conf
 ```
 
-- Variables : `DIR` (dossier du `compose.yaml`), `VPN_CT` (conteneur VPN, défaut `gluetun`), `APP_CT` (conteneur qui passe par le VPN et sert aux mesures, doit avoir `curl`), `SEUIL_OK` (Mo/s), `DUREE_MAX_MIN`.
+**Présélection AirVPN** : plutôt que de tester tous les `.conf`, le script interroge l'[API de statut AirVPN](https://airvpn.org/api/status/), garde les serveurs en bonne santé du pays choisi, les classe par bande passante libre et ne mesure que les premiers. Le « server_best » de l'API n'est pas utilisé tel quel : il désigne souvent un petit serveur peu chargé, pas forcément le plus rapide pour vous. Si l'API ne répond pas, tous les `.conf` sont testés.
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `PAYS` | Codes pays AirVPN, séparés par des virgules (vide = tous) | `nl` |
+| `VILLES` | Villes gardées, ex. `Amsterdam` (vide = toutes) | vide |
+| `BW_MIN` | Capacité minimale du serveur, en Mbit/s | `10000` |
+| `CANDIDATS` | Nombre de serveurs mesurés (0 = tous les `.conf`) | `6` |
+| `SEUIL_OK` | Débit montant (Mo/s) au-dessus duquel le serveur actuel est gardé sans test | `20` |
+| `DUREE_MAX_MIN` | Durée maximale d'un passage, en minutes | `20` |
+| `DIR` | Dossier du `compose.yaml` et de `endpoints/` | `/volume1/docker/seedbox` |
+| `VPN_CT` / `APP_CT` | Conteneur VPN / conteneur qui passe par le VPN (sert aux mesures, doit avoir `curl`) | `gluetun` / `qbittorrent` |
+
+Exemple : `PAYS=nl VILLES=Amsterdam CANDIDATS=4 bash choisir-vpn.sh --simuler`
+
 - Sauvegarde `compose.yaml.avant-choix`, remet la config d'origine en cas d'échec ou de Ctrl+C, verrou contre les lancements simultanés.
 - Écrit dans `choisir-vpn.log`, lisible depuis le tableau de bord.
 - Pensé pour être lancé au démarrage et toutes les 6 h (Planificateur de tâches DSM ou cron).
