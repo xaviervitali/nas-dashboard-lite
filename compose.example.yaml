@@ -1,0 +1,15 @@
+services:
+  dashboard:
+    image: python:3.12-alpine
+    container_name: dashboard
+    restart: unless-stopped
+    command: python3 /app/dashboard.py
+    ports:
+      - 8899:8899
+    environment:
+      - NOM_NAS=Mon NAS
+      - CONFIG=/app/logs-web.json
+    volumes:
+      - ./:/app                      # dashboard.py + listes enregistrées
+      - /volume1/docker/mes-logs:/data # fichiers de log à afficher
+      - /var/run/docker.sock:/var/run/docker.sock:ro

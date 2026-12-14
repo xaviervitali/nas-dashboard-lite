@@ -1,0 +1,10 @@
+# configuration locale et données
+*.json
+*.log
+endpoints/
+*.conf
+compose.yaml
+compose.yaml.avant-choix
+.env
+.DS_Store
+__pycache__/
