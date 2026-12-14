@@ -1,4 +1,4 @@
-# nas-dashboard
+# nas-dashboard-lite
 
 Un tableau de bord léger pour NAS (Synology ou autre) : **ouvrir ses applications en un clic** et **lire ses logs** depuis le navigateur.
 
