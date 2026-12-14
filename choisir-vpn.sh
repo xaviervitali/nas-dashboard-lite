@@ -13,6 +13,8 @@
 # Le MTU du compose n'est pas modifié (on garde celui qui est réglé).
 
 set -u
+# Le Planificateur de tâches DSM a un PATH réduit (sans /usr/local/bin, où est docker)
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 
 DIR=${DIR:-/volume1/docker/seedbox}   # dossier contenant compose.yaml et endpoints/
 VPN_CT=${VPN_CT:-gluetun}             # conteneur VPN (service compose du même nom)
@@ -64,7 +66,11 @@ cd "$DIR" || { log "Dossier $DIR introuvable"; exit 1; }
 
 # Au démarrage du NAS, attendre que Docker réponde (5 min max)
 for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 5; done
-docker info >/dev/null 2>&1 || { log "Docker ne répond pas, abandon."; exit 1; }
+if ! err=$(docker info 2>&1 >/dev/null); then
+  log "Docker ne répond pas, abandon (utilisateur $(id -un), docker : $(command -v docker || echo introuvable))."
+  log "  $(echo "$err" | tail -n 1)"
+  exit 1
+fi
 
 shopt -s nullglob
 CONFS=("$ENDPOINTS"/*.conf)
